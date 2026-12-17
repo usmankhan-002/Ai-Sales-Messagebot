@@ -656,11 +656,37 @@
     }
     renderRankingMethodology(); closeDrawer("orgRankingDrawer"); toast("Organization ranking indicators saved.", "ok");
   });
-  $("saveSetup").addEventListener("click", () => {
+  // AI setup is saved to the bot's database (user_ai_settings) when it has one;
+  // this browser keeps a copy so the page still works if the database is down.
+  const aiSetupToApi = () => ({ writing_style: prefs.writingStyle, tone: prefs.tone, sales_positioning: prefs.salesPositioning, advisor_guidance: prefs.advisorGuidance });
+  function applyAiSetupFromApi(row) {
+    prefs = { ...prefs, writingStyle: row.writing_style || "", tone: row.tone || "", salesPositioning: row.sales_positioning || "", advisorGuidance: row.advisor_guidance || "" };
+    store.set(KEYS.prefs, prefs); syncPrefInputs(); renderContext(); renderGuidance();
+  }
+  async function loadAiSetup() {
+    const row = await orgDb.get("user/ai-setup");
+    if (row && row.source !== "default") { applyAiSetupFromApi(row); return; }
+    // Nothing saved yet: keep using the defaults, or upload a setup this browser already had.
+    if (Object.keys(savedPrefs).some((key) => key in prefEls)) await orgDb.put("user/ai-setup", aiSetupToApi());
+    else { prefs = { ...DEFAULT_PREFS, useMarketCommentary: prefs.useMarketCommentary }; syncPrefInputs(); renderContext(); renderGuidance(); }
+  }
+  $("saveSetup").addEventListener("click", async () => {
     Object.keys(prefEls).forEach((key) => { prefs[key] = prefEls[key].value.trim(); });
-    store.set(KEYS.prefs, prefs); renderContext(); renderGuidance(); closeDrawer("setupDrawer"); toast("AI setup saved.", "ok");
+    store.set(KEYS.prefs, prefs); renderContext(); renderGuidance(); closeDrawer("setupDrawer");
+    if (orgDb.available && orgDb.orgId) {
+      try { await orgDb.put("user/ai-setup", aiSetupToApi()); }
+      catch (_e) { toast("Saved on this device only: the database could not be reached.", "error"); return; }
+    }
+    toast("AI setup saved.", "ok");
   });
-  $("resetSetup").addEventListener("click", () => { prefs = { ...DEFAULT_PREFS }; syncPrefInputs(); store.set(KEYS.prefs, prefs); renderContext(); renderGuidance(); toast("AI setup reset to defaults."); });
+  $("resetSetup").addEventListener("click", async () => {
+    prefs = { ...DEFAULT_PREFS }; syncPrefInputs(); store.set(KEYS.prefs, prefs); renderContext(); renderGuidance();
+    if (orgDb.available && orgDb.orgId) {
+      try { await orgDb.del("user/ai-setup"); }
+      catch (_e) { toast("Reset on this device only: the database could not be reached.", "error"); return; }
+    }
+    toast("AI setup reset to defaults.");
+  });
 
   // ---- review & send --------------------------------------------------------
   let activeFormat = "full";
@@ -822,6 +848,7 @@
     orgRanking = { indicators: saved.map((indicator) => ({ ...indicator })) };
     store.set(KEYS.ranking, orgRanking);
     renderRankingMethodology();
+    try { await loadAiSetup(); } catch (_e) { toast("Couldn't load your saved AI setup; using this browser's copy.", "error"); }
   }
   // Saved drafts for the selected client, oldest first, so the strip survives a refresh.
   async function loadDraftHistory() {

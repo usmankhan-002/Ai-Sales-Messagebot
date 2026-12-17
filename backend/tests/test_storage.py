@@ -423,3 +423,93 @@ def test_delete_saved_draft_is_org_scoped(sqlite_db):
     assert client.delete(f"/v1/drafts/{draft_id}", headers=org_headers(b)).status_code == 404
     assert client.delete(f"/v1/drafts/{draft_id}", headers=org_headers(a)).status_code == 204
     assert rows(AiDraft) == [] and rows(AiRanking) == []
+
+
+# ---- badly pasted DATABASE_URL must never stop the bot starting ---------- #
+
+@pytest.mark.parametrize("raw", [
+    '"postgresql://u:p@127.0.0.1:1/db?sslmode=disable"',
+    "psql 'postgresql://u:p@127.0.0.1:1/db?sslmode=disable'",
+    "  postgresql://u:p@127.0.0.1:1/db?sslmode=disable  ",
+])
+def test_common_paste_mistakes_are_cleaned(monkeypatch, raw):
+    monkeypatch.setattr(config.settings, "database_url", raw)
+    db.reset_engine()
+    engine = db.get_engine()
+    assert engine is not None and engine.url.host == "127.0.0.1" and engine.url.database == "db"
+    db.reset_engine()
+
+
+def test_invalid_database_url_starts_without_database(monkeypatch):
+    monkeypatch.setattr(config.settings, "database_url", "not a url")
+    db.reset_engine()
+    with TestClient(app) as c:
+        h = c.get("/healthz")
+        assert h.status_code == 200 and h.json()["database"] == "error"
+        use(FakeOpenAI("Still drafts"))
+        assert c.post("/v1/ai/sales-message", headers=AUTH, json=DRAFT).json()["message"] == "Still drafts"
+    db.reset_engine()
+
+
+def test_settings_ignore_trailing_newlines_from_hosting_dashboards(monkeypatch):
+    from app.config import Settings
+    monkeypatch.setenv("UI_ENABLED", "true\n")        # the exact value that crashed the Render deploy
+    monkeypatch.setenv("AI_ENABLED", " false \r\n")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test123\n")
+    s = Settings()
+    assert s.ui_enabled is True and s.ai_enabled is False and s.openai_api_key == "sk-test123"
+
+
+# ---- AI setup (user_ai_settings) ----------------------------------------- #
+
+SETUP = {"writing_style": "Concise", "tone": "Direct", "sales_positioning": "Lead with cost.",
+         "advisor_guidance": "Market: keep it short."}
+
+
+def test_ai_setup_saved_per_user_with_org_default_fallback(sqlite_db):
+    org = make_org()
+    ada, tom, org_only = org_headers(org, "ada"), org_headers(org, "tom"), org_headers(org, None)
+    assert client.get("/v1/user/ai-setup", headers=ada).json()["source"] == "default"
+
+    r = client.put("/v1/user/ai-setup", headers=ada, json=SETUP)
+    assert r.status_code == 200, r.text
+    assert r.json()["source"] == "user" and r.json()["user_id"] == "ada"
+    got = client.get("/v1/user/ai-setup", headers=ada).json()
+    assert {k: got[k] for k in SETUP} == SETUP and got["source"] == "user"
+    # another user is not affected
+    assert client.get("/v1/user/ai-setup", headers=tom).json()["source"] == "default"
+
+    # no X-User-Id saves the organization default, which users without their own setup get
+    client.put("/v1/user/ai-setup", headers=org_only, json={**SETUP, "tone": "Warm"})
+    tom_view = client.get("/v1/user/ai-setup", headers=tom).json()
+    assert tom_view["source"] == "organization" and tom_view["tone"] == "Warm"
+    assert client.get("/v1/user/ai-setup", headers=ada).json()["tone"] == "Direct"
+
+    # a second save updates in place; reset falls back to the org default
+    client.put("/v1/user/ai-setup", headers=ada, json={**SETUP, "writing_style": "Technical"})
+    assert client.get("/v1/user/ai-setup", headers=ada).json()["writing_style"] == "Technical"
+    assert client.delete("/v1/user/ai-setup", headers=ada).status_code == 204
+    assert client.get("/v1/user/ai-setup", headers=ada).json()["source"] == "organization"
+
+
+def test_ai_setup_isolated_per_org_and_needs_an_org(sqlite_db):
+    a, b = make_org("A"), make_org("B")
+    client.put("/v1/user/ai-setup", headers=org_headers(a, "ada"), json=SETUP)
+    assert client.get("/v1/user/ai-setup", headers=org_headers(b, "ada")).json()["source"] == "default"
+    assert client.get("/v1/user/ai-setup", headers=AUTH).status_code == 400  # needs X-Org-Id
+
+
+def test_ai_setup_validates_and_blanks_become_null(sqlite_db):
+    h = org_headers(make_org(), "ada")
+    assert client.put("/v1/user/ai-setup", headers=h, json={"writing_style": "x" * 121}).status_code == 422
+    r = client.put("/v1/user/ai-setup", headers=h, json={"writing_style": "  ", "tone": " Direct "}).json()
+    assert r["writing_style"] is None and r["tone"] == "Direct" and r["advisor_guidance"] is None
+
+
+def test_page_ai_setup_saves_as_org_default(sqlite_db):
+    org = client.post("/v1/ui/orgs", headers=PAGE, json={"name": "Page Org"}).json()
+    ph = {**PAGE, "X-Org-Id": org["id"], "X-User-Id": "spoofed"}
+    r = client.put("/v1/ui/user/ai-setup", headers=ph, json=SETUP)
+    assert r.status_code == 200 and r.json()["source"] == "organization"  # the page has no login
+    assert client.get("/v1/ui/user/ai-setup", headers=ph).json()["tone"] == "Direct"
+    assert client.delete("/v1/ui/user/ai-setup", headers=ph).status_code == 204
