@@ -52,8 +52,8 @@ not email anything.
 
 The bot keeps its own records in its own Neon database, `AISalesMessage_bot`,
 inside the Trade Builder's Neon project. Those records are organizations, client
-profiles, daily market commentary, the ranking rubric, draft history, ranking
-results and a usage log. Table and column names follow the Trade Builder's, but
+profiles, daily market commentary, the ranking rubric, each user's AI setup,
+draft history, ranking results and a usage log. Table and column names follow the Trade Builder's, but
 the bot never reads or writes the Trade Builder database.
 
 1. In Neon, open the `AISalesMessage_bot` database → **Connect** and copy the **pooled** connection string (host contains `-pooler`).
@@ -66,6 +66,12 @@ everything works as before from browser storage. Tests always use a temporary
 SQLite file, never the real database. Schema changes to an existing database go
 in [backend/migrations/](backend/migrations/). See
 [API.md](API.md#stored-data-bot-database) for the endpoints.
+
+**AI setup per user.** Writing style, tone, sales positioning and draft guidance
+are saved in `user_ai_settings`, one row per organization + user, so they follow
+the user to any browser or device. Integrations call `GET`/`PUT`/`DELETE
+/v1/user/ai-setup` with the API key, `X-Org-Id` and the logged-in user's
+`X-User-Id`. Without `X-User-Id` it saves one shared organization default.
 
 ## Feature gating and org-level rollout
 
