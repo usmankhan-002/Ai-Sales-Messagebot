@@ -628,6 +628,14 @@ class IndicatorsIn(BaseModel):
     indicators: list[RankingIndicator] = Field(..., min_length=1, max_length=20)
 
 
+class AiSetupIn(BaseModel):
+    # Same limits as the matching SalesMessageRequest fields.
+    writing_style: str | None = Field(default=None, max_length=120)
+    tone: str | None = Field(default=None, max_length=120)
+    sales_positioning: str | None = Field(default=None, max_length=2000)
+    advisor_guidance: str | None = Field(default=None, max_length=12000)
+
+
 def require_db() -> None:
     if not storage.enabled():
         raise HTTPException(
@@ -778,6 +786,32 @@ def build_data_router(read_deps: list, write_deps: list, *, reports: bool) -> AP
         rows = [i.model_dump() for i in body.indicators]
         return {**_db_call(lambda: storage.put_indicators(org_id, rows, _user_id_from_request(request))),
                 "source": "organization"}
+
+    # ---- AI setup (per user, X-User-Id; org default when no user is named) ----
+    @r.get("/user/ai-setup", dependencies=read_deps)
+    def get_ai_setup(request: Request):
+        """The user's saved AI setup, else the org default, else source "default" (nothing saved)."""
+        org_id = require_org(request)
+        user_id = _user_id_from_request(request)
+        found = _db_call(lambda: storage.get_ai_setup(org_id, user_id))
+        if found:
+            return found
+        return {**{f: None for f in storage.AI_SETUP_FIELDS}, "user_id": user_id, "updated_at": None, "source": "default"}
+
+    @r.put("/user/ai-setup", dependencies=write_deps)
+    def put_ai_setup(body: AiSetupIn, request: Request):
+        """Saves the setup for X-User-Id, or as the org default when no user is named."""
+        org_id = require_org(request)
+        cleaned = _clean(body)
+        fields = {f: cleaned.get(f) for f in storage.AI_SETUP_FIELDS}
+        return _db_call(lambda: storage.put_ai_setup(org_id, _user_id_from_request(request), fields))
+
+    @r.delete("/user/ai-setup", dependencies=write_deps, status_code=status.HTTP_204_NO_CONTENT)
+    def delete_ai_setup(request: Request):
+        """Resets to defaults by forgetting the saved setup."""
+        org_id = require_org(request)
+        _db_call(lambda: storage.delete_ai_setup(org_id, _user_id_from_request(request)))
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     # ---- draft history ----
     @r.get("/drafts", dependencies=read_deps)

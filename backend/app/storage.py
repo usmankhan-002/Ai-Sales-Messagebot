@@ -16,7 +16,7 @@ from sqlalchemy import delete, func, select
 from .config import settings
 from .db import get_engine, session_scope
 from .models import (AiDraft, AiRanking, AiUsageLog, Client, Organization, OrgAiSettings,
-                     OrgMarketCommentary, utcnow)
+                     OrgMarketCommentary, UserAiSettings, utcnow)
 
 logger = logging.getLogger(__name__)
 
@@ -337,6 +337,55 @@ def try_get_indicators(org_id: uuid.UUID | None) -> list[dict] | None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not load ranking indicators: %s", type(exc).__name__)
         return None
+
+
+# --------------------------------------------------------------------- #
+# AI setup (user_ai_settings)                                           #
+# --------------------------------------------------------------------- #
+AI_SETUP_FIELDS = ("writing_style", "tone", "sales_positioning", "advisor_guidance")
+
+
+def _ai_setup_dict(row: UserAiSettings, source: str) -> dict:
+    return {**{f: getattr(row, f) for f in AI_SETUP_FIELDS},
+            "user_id": row.user_id or None, "updated_at": _iso(row.updated_at), "source": source}
+
+
+def get_ai_setup(org_id: uuid.UUID, user_id: str | None) -> dict | None:
+    """The user's saved setup, else the organization default, else None."""
+    with session_scope() as s:
+        if user_id:
+            row = s.get(UserAiSettings, (org_id, user_id))
+            if row is not None:
+                return _ai_setup_dict(row, "user")
+        row = s.get(UserAiSettings, (org_id, ""))
+        return _ai_setup_dict(row, "organization") if row is not None else None
+
+
+def put_ai_setup(org_id: uuid.UUID, user_id: str | None, fields: dict) -> dict:
+    """Save the setup for the user, or as the organization default when no user is named."""
+    key = user_id or ""
+    values = {f: fields.get(f) for f in AI_SETUP_FIELDS}
+    with session_scope() as s:
+        row = s.get(UserAiSettings, (org_id, key))
+        if row is None:
+            row = UserAiSettings(org_id=org_id, user_id=key, **values)
+            s.add(row)
+        else:
+            for f, v in values.items():
+                setattr(row, f, v)
+            row.updated_at = utcnow()
+        s.flush()
+        return _ai_setup_dict(row, "user" if key else "organization")
+
+
+def delete_ai_setup(org_id: uuid.UUID, user_id: str | None) -> bool:
+    """Forget the saved setup (the user falls back to the org default / built-in defaults)."""
+    with session_scope() as s:
+        row = s.get(UserAiSettings, (org_id, user_id or ""))
+        if row is None:
+            return False
+        s.delete(row)
+        return True
 
 
 # --------------------------------------------------------------------- #

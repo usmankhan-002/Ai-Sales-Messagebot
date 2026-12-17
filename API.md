@@ -144,6 +144,7 @@ database. Missing tables are created on startup.
 | `clients` | Client profiles per organization: `full_name`, `company`, `email`, `phone`, `type`, `industry`, `risk_appetite`, `hedging_horizon`, `functional_currency`, `notes` |
 | `org_market_commentary` | One commentary entry per organization per date (`for_date`, `body`) |
 | `org_ai_settings` | The organization's ranking rubric (`ranking_indicators`) |
+| `user_ai_settings` | Each user's AI setup (`writing_style`, `tone`, `sales_positioning`, `advisor_guidance`), keyed by organization + `user_id`. An empty `user_id` is the organization default |
 | `ai_drafts` | Every generated sales message and SMS, with the input it was given |
 | `ai_rankings` | Every ranking: rubric used, per-indicator scores, overall score and band |
 | `ai_usage_log` | One row per AI call: endpoint, model, status, latency, error (no client details) |
@@ -182,6 +183,9 @@ Without a database they return `503`.
 | `PUT /v1/org/market-commentary` | `{"date"?: "YYYY-MM-DD", "text": "…"}` | Saves or replaces that date's entry |
 | `GET /v1/org/ranking-indicators` | | `{indicators, source}` where `source` is `organization` or `default` |
 | `PUT /v1/org/ranking-indicators` | `{"indicators": [{id, name, guidance}]}` (1–20, unique ids) | The saved rubric |
+| `GET /v1/user/ai-setup` | | The AI setup for `X-User-Id`: `{writing_style, tone, sales_positioning, advisor_guidance, user_id, updated_at, source}`. `source` is `user`, then `organization` (the org default), then `default` (nothing saved, fields `null`) |
+| `PUT /v1/user/ai-setup` | `{"writing_style"?, "tone"?, "sales_positioning"?, "advisor_guidance"?}` (blank = clear) | Saves for `X-User-Id`, or as the org default when no `X-User-Id` is sent |
+| `DELETE /v1/user/ai-setup` | | `204`; forgets the saved setup (falls back to the org default, then built-in defaults) |
 | `GET /v1/drafts` | `?client_id=&deal_id=&user_id=&limit=20` (max 100) | `{drafts: [...]}`, newest first, each with its latest `ranking` |
 | `GET /v1/rankings/summary` | `?days=30` (max 365) | `{rankings, average_score, bands: {green, amber, red}}` |
 

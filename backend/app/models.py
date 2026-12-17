@@ -87,6 +87,25 @@ class OrgAiSettings(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
+class UserAiSettings(Base):
+    """A person's AI setup (writing style, tone, positioning, draft guidance).
+
+    One row per (organization, user). user_id is the portal's X-User-Id; an
+    empty user_id is the organization's default, used when no user is named
+    and as the starting point for users who haven't saved their own.
+    """
+
+    __tablename__ = "user_ai_settings"
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True, default="")
+    writing_style: Mapped[str | None] = mapped_column(Text)
+    tone: Mapped[str | None] = mapped_column(Text)
+    sales_positioning: Mapped[str | None] = mapped_column(Text)
+    advisor_guidance: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
 class AiDraft(Base):
     """Every message the bot generated. Deleted after DRAFT_RETENTION_DAYS, or with its client."""
 

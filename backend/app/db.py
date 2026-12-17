@@ -22,8 +22,20 @@ _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
 
 
+def _clean_url(raw: str) -> str:
+    """Tolerate common paste mistakes: surrounding quotes/spaces, or Neon's
+    `psql 'postgresql://...'` command copied instead of the bare string."""
+    url = raw.strip()
+    if url.lower().startswith("psql "):
+        url = url[5:].strip()
+    while len(url) >= 2 and url[0] == url[-1] and url[0] in "'\"":
+        url = url[1:-1].strip()
+    return url
+
+
 def _normalize_url(url: str) -> str:
     """Neon hands out postgres:// / postgresql:// URLs; point SQLAlchemy at psycopg 3."""
+    url = _clean_url(url)
     for prefix in ("postgres://", "postgresql://"):
         if url.startswith(prefix):
             return "postgresql+psycopg://" + url[len(prefix):]
@@ -44,7 +56,12 @@ def get_engine() -> Engine | None:
             # prepare_threshold=None: no server-side prepared statements through the pooler.
             kwargs.update(pool_recycle=300, pool_size=5, max_overflow=5, pool_timeout=5,
                           connect_args={"connect_timeout": 5, "prepare_threshold": None})
-        _engine = create_engine(url, **kwargs)
+        try:
+            _engine = create_engine(url, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - a bad DATABASE_URL must never stop the bot starting
+            logger.error("DATABASE_URL is not a valid connection string (%s); running without the database.",
+                         type(exc).__name__)
+            return None
         if url.startswith("sqlite"):
             # SQLite ignores foreign keys unless asked; tests rely on cascades like Postgres.
             @event.listens_for(_engine, "connect")
@@ -98,7 +115,8 @@ def db_status() -> str:
     """"not_configured", "ok" or "error". Never raises, never leaks the URL."""
     engine = get_engine()
     if engine is None:
-        return "not_configured"
+        # Set but unusable (e.g. not a connection string) is an error, not "not configured".
+        return "error" if settings.db_configured else "not_configured"
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))

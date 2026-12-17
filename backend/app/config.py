@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -37,6 +38,13 @@ class Settings(BaseSettings):
     usage_retention_days: int = int(os.getenv("USAGE_RETENTION_DAYS", "365"))
 
     model_config = {"case_sensitive": False}
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _strip_whitespace(cls, value):
+        """Hosting dashboards easily add a trailing newline or space to a pasted value
+        (e.g. UI_ENABLED='true\n' or a key ending in '\n'); ignore it everywhere."""
+        return value.strip() if isinstance(value, str) else value
 
     @property
     def api_tokens(self) -> list[str]:
